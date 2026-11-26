@@ -1,6 +1,7 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { z } from "zod";
-import type { TaskStore } from "./task-store.ts";
+import type { Principal } from "./auth.ts";
+import type { OperationContext, TaskService } from "./task-service.ts";
 
 const createTaskSchema = z.strictObject({ title: z.string().trim().min(1).max(200) });
 const updateTaskSchema = createTaskSchema
@@ -10,35 +11,44 @@ const updateTaskSchema = createTaskSchema
 
 const taskNotFound = { error: "找不到这条任务。" };
 
-export function taskRouter(tasks: TaskStore) {
+function context(response: Response): OperationContext {
+  return {
+    principal: response.locals.principal as Principal,
+    requestId: response.locals.requestId as string,
+  };
+}
+
+export function taskRouter(tasks: TaskService) {
   const router = Router();
 
-  router.get("/", (_req, res) => {
-    res.json(tasks.list());
+  router.get("/", (_request, response) => {
+    response.json(tasks.list(context(response)));
   });
 
-  router.post("/", (req, res) => {
-    const input = createTaskSchema.safeParse(req.body);
+  router.post("/", (request, response) => {
+    const input = createTaskSchema.safeParse(request.body);
     if (!input.success) {
-      return res.status(400).json({ error: "请提供 1 至 200 个字符的任务标题。" });
+      return response.status(400).json({ error: "请提供 1 至 200 个字符的任务标题。" });
     }
-    res.status(201).json(tasks.create(input.data.title));
+    response.status(201).json(tasks.create(context(response), input.data.title));
   });
 
-  router.patch("/:id", (req, res) => {
-    const input = updateTaskSchema.safeParse(req.body);
+  router.patch("/:id", (request, response) => {
+    const input = updateTaskSchema.safeParse(request.body);
     if (!input.success) {
-      return res.status(400).json({ error: "请提供有效的 title 或 done 字段。" });
+      return response.status(400).json({ error: "请提供有效的 title 或 done 字段。" });
     }
 
-    const updated = tasks.update(req.params.id, input.data);
-    if (!updated) return res.status(404).json(taskNotFound);
-    res.json(updated);
+    const updated = tasks.update(context(response), request.params.id, input.data);
+    if (!updated) return response.status(404).json(taskNotFound);
+    response.json(updated);
   });
 
-  router.delete("/:id", (req, res) => {
-    if (!tasks.remove(req.params.id)) return res.status(404).json(taskNotFound);
-    res.sendStatus(204);
+  router.delete("/:id", (request, response) => {
+    if (!tasks.remove(context(response), request.params.id)) {
+      return response.status(404).json(taskNotFound);
+    }
+    response.sendStatus(204);
   });
 
   return router;

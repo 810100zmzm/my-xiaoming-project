@@ -5,8 +5,8 @@ import { z } from "zod";
 
 const storedTask = z.looseObject({ id: z.string(), title: z.string(), done: z.boolean() });
 const taskList = z.array(storedTask);
-type Task = z.infer<typeof storedTask>;
-type TaskChanges = Partial<Pick<Task, "title" | "done">>;
+export type Task = z.infer<typeof storedTask>;
+export type TaskChanges = Partial<Pick<Task, "title" | "done">>;
 
 export interface TaskStore {
   list(): Task[];

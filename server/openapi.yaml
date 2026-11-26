@@ -1,10 +1,50 @@
 openapi: 3.1.0
 info:
-  title: 小明智能体任务 API
-  version: 1.0.0
+  title: 小明智能体 API
+  version: 1.1.0
+  description: |
+    对话式待办、任务、会话和审计接口。
+    未设置 OWNER_TOKEN 时服务端进入本地单用户模式，可省略 Bearer Token；
+    设置 OWNER_TOKEN 后，所有 /api 请求必须携带 Authorization: Bearer <token>。
 servers:
   - url: http://127.0.0.1:3000
+security:
+  - bearerAuth: []
 paths:
+  /api/session:
+    get:
+      operationId: getSession
+      summary: 获取当前 Principal 和认证模式
+      responses:
+        "200":
+          description: 当前会话
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/chat:
+    post:
+      operationId: chat
+      summary: 提交完整对话并返回助手回复
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatRequest" }
+      responses:
+        "200":
+          description: 助手回复
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413":
+          description: 请求体超过 1 MB
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/tasks:
     get:
       operationId: listTasks
@@ -17,6 +57,8 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Task" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: createTask
       summary: 创建一条未完成任务
@@ -37,6 +79,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/tasks/{id}:
     parameters:
       - name: id
@@ -64,6 +108,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       operationId: deleteTask
@@ -71,8 +117,38 @@ paths:
       responses:
         "204":
           description: 删除成功，响应体为空
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/audit:
+    get:
+      operationId: listAuditRecords
+      summary: 读取最近的审计记录
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: 按写入顺序返回的审计记录
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AuditRecord" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 设置 OWNER_TOKEN 后必须使用；本地单用户模式可省略。
   schemas:
     Title:
       type: string
@@ -86,6 +162,72 @@ components:
         id: { type: string, format: uuid }
         title: { $ref: "#/components/schemas/Title" }
         done: { type: boolean }
+    Principal:
+      type: object
+      required: [id, role]
+      properties:
+        id: { type: string }
+        role:
+          type: string
+          enum: [owner, viewer]
+    Session:
+      type: object
+      required: [principal, localMode]
+      properties:
+        principal: { $ref: "#/components/schemas/Principal" }
+        localMode:
+          type: boolean
+          description: true 表示未配置 OWNER_TOKEN，处于本地单用户模式
+    ChatMessage:
+      type: object
+      additionalProperties: false
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+          minLength: 1
+    ChatRequest:
+      type: object
+      additionalProperties: false
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/ChatMessage" }
+      description: 最后一条消息必须是 user，内容去除首尾空白后不能为空。
+    ChatResponse:
+      type: object
+      required: [reply]
+      properties:
+        reply: { type: string }
+    AuditRecord:
+      type: object
+      required: [eventId, timestamp, requestId, actorId, action, result, previousHash, hash]
+      properties:
+        eventId: { type: string, format: uuid }
+        timestamp: { type: string, format: date-time }
+        requestId: { type: string }
+        actorId: { type: string }
+        action: { type: string }
+        resource:
+          type: object
+          properties:
+            type: { type: string }
+            id: { type: string }
+        result:
+          type: string
+          enum: [allowed, denied, failed]
+        reason: { type: string }
+        changes:
+          type: object
+          additionalProperties: true
+        previousHash:
+          type: [string, "null"]
+        hash: { type: string }
     Error:
       type: object
       required: [error]
@@ -93,12 +235,22 @@ components:
         error: { type: string }
   responses:
     BadRequest:
-      description: 请求字段无效
+      description: 请求字段或 JSON 无效
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: 缺少或提供了无效的 Bearer Token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: 当前 Principal 没有执行该操作的权限
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     NotFound:
-      description: 任务不存在
+      description: 任务或接口不存在
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
